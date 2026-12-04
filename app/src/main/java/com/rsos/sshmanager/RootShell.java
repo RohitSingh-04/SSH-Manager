@@ -82,10 +82,18 @@ public class RootShell {
 
     public static ShellResult executeInTermux(int termuxUid, String command, LogListener listener) {
         String envExports =
-                "export PREFIX=/data/data/com.termux/files/usr\n" +
-                "export HOME=/data/data/com.termux/files/home\n" +
-                "export PATH=$PREFIX/bin:$PREFIX/bin/applets:$PATH\n" +
-                "export LD_LIBRARY_PATH=$PREFIX/lib\n" +
+                "if [ -d /data/data/com.termux/files/usr ]; then\n" +
+                "  export PREFIX=/data/data/com.termux/files/usr\n" +
+                "  export HOME=/data/data/com.termux/files/home\n" +
+                "elif [ -d /data/user/0/com.termux/files/usr ]; then\n" +
+                "  export PREFIX=/data/user/0/com.termux/files/usr\n" +
+                "  export HOME=/data/user/0/com.termux/files/home\n" +
+                "else\n" +
+                "  export PREFIX=/data/data/com.termux/files/usr\n" +
+                "  export HOME=/data/data/com.termux/files/home\n" +
+                "fi\n" +
+                "export PATH=$PREFIX/bin:$PREFIX/bin/applets:/system/bin:/system/xbin:$PATH\n" +
+                "export LD_LIBRARY_PATH=$PREFIX/lib:$LD_LIBRARY_PATH\n" +
                 "export TMPDIR=$PREFIX/tmp\n" +
                 "mkdir -p $TMPDIR $HOME $PREFIX/etc/ssh $PREFIX/var/run\n";
 
@@ -94,7 +102,7 @@ public class RootShell {
         ShellResult result = executeCommand(fullScript, listener);
 
         if (termuxUid > 0) {
-            executeCommand("chown -R " + termuxUid + ":" + termuxUid + " /data/data/com.termux/files 2>/dev/null || true");
+            executeCommand("chown -R " + termuxUid + ":" + termuxUid + " /data/data/com.termux/files 2>/dev/null || chown -R " + termuxUid + ":" + termuxUid + " /data/user/0/com.termux/files 2>/dev/null || true");
         }
 
         return result;

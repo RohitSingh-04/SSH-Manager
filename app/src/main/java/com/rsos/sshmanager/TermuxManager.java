@@ -1,6 +1,7 @@
 package com.rsos.sshmanager;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.os.Build;
@@ -21,13 +22,19 @@ public class TermuxManager {
 
     public static class TermuxInfo {
         public final boolean isInstalled;
+        public final boolean isInitialized;
+        public final boolean isSystemApp;
         public final int uid;
         public final String username;
+        public final String packagePath;
 
-        public TermuxInfo(boolean isInstalled, int uid, String username) {
+        public TermuxInfo(boolean isInstalled, boolean isInitialized, boolean isSystemApp, int uid, String username, String packagePath) {
             this.isInstalled = isInstalled;
+            this.isInitialized = isInitialized;
+            this.isSystemApp = isSystemApp;
             this.uid = uid;
             this.username = username != null ? username : "";
+            this.packagePath = packagePath != null ? packagePath : "";
         }
     }
 
@@ -62,36 +69,75 @@ public class TermuxManager {
 
     public static TermuxInfo getTermuxInfo(Context context) {
         boolean isInstalled = false;
+        boolean isSystemApp = false;
         int uid = -1;
+        String packagePath = "";
 
+        // Method 1: PackageManager
         try {
             ApplicationInfo appInfo = context.getPackageManager().getApplicationInfo(TERMUX_PACKAGE, 0);
             isInstalled = true;
             uid = appInfo.uid;
+            packagePath = appInfo.sourceDir;
+            isSystemApp = (appInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0 || (appInfo.flags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0;
         } catch (PackageManager.NameNotFoundException ignored) {
         }
 
-        if (!isInstalled) {
-            ShellResult checkResult = RootShell.executeCommand("dumpsys package " + TERMUX_PACKAGE + " | grep userId=");
-            if (checkResult.isSuccess() && !checkResult.stdout.isEmpty()) {
+        // Method 2: pm path (Detects system partition apps like /system/priv-app/Termux or /system/app/Termux)
+        if (!isInstalled || packagePath.isEmpty()) {
+            ShellResult pmPathRes = RootShell.executeCommand("pm path " + TERMUX_PACKAGE);
+            if (pmPathRes.isSuccess() && pmPathRes.stdout.contains("package:")) {
                 isInstalled = true;
-                uid = parseUidFromDumpsys(checkResult.stdout);
-            } else {
-                ShellResult lsResult = RootShell.executeCommand("[ -d /data/data/" + TERMUX_PACKAGE + " ] && echo 1");
-                if ("1".equals(lsResult.stdout.trim())) {
-                    isInstalled = true;
-                    ShellResult statResult = RootShell.executeCommand("stat -c %u /data/data/" + TERMUX_PACKAGE);
-                    try {
-                        uid = Integer.parseInt(statResult.stdout.trim());
-                    } catch (Exception ignored) {
+                String path = pmPathRes.stdout.replace("package:", "").trim();
+                if (!path.isEmpty()) {
+                    packagePath = path;
+                    if (path.startsWith("/system") || path.startsWith("/product") || path.startsWith("/vendor") || path.startsWith("/system_ext")) {
+                        isSystemApp = true;
                     }
                 }
             }
         }
 
+        // Method 3: dumpsys package & directory check
+        if (uid <= 0) {
+            ShellResult checkResult = RootShell.executeCommand("dumpsys package " + TERMUX_PACKAGE + " | grep -E 'userId=|codePath='");
+            if (checkResult.isSuccess() && !checkResult.stdout.isEmpty()) {
+                isInstalled = true;
+                uid = parseUidFromDumpsys(checkResult.stdout);
+                if (packagePath.isEmpty() && checkResult.stdout.contains("codePath=")) {
+                    packagePath = parseCodePathFromDumpsys(checkResult.stdout);
+                }
+            }
+        }
+
+        if (!isInstalled) {
+            ShellResult lsResult = RootShell.executeCommand("[ -d /data/data/" + TERMUX_PACKAGE + " ] || [ -d /data/user/0/" + TERMUX_PACKAGE + " ] && echo 1");
+            if ("1".equals(lsResult.stdout.trim())) {
+                isInstalled = true;
+                ShellResult statResult = RootShell.executeCommand("stat -c %u /data/data/" + TERMUX_PACKAGE + " 2>/dev/null || stat -c %u /data/user/0/" + TERMUX_PACKAGE);
+                try {
+                    uid = Integer.parseInt(statResult.stdout.trim());
+                } catch (Exception ignored) {
+                }
+            }
+        }
+
+        // Check initialization across all candidate paths
+        boolean isInitialized = false;
+        if (isInstalled) {
+            ShellResult initCheck = RootShell.executeCommand(
+                    "[ -d /data/data/" + TERMUX_PACKAGE + "/files/usr/bin ] && [ \"$(ls -A /data/data/" + TERMUX_PACKAGE + "/files/usr/bin 2>/dev/null)\" ] && echo 1 || " +
+                    "[ -d /data/user/0/" + TERMUX_PACKAGE + "/files/usr/bin ] && [ \"$(ls -A /data/user/0/" + TERMUX_PACKAGE + "/files/usr/bin 2>/dev/null)\" ] && echo 1"
+            );
+            isInitialized = "1".equals(initCheck.stdout.trim());
+
+            ShellResult lsBin = RootShell.executeCommand("ls -la /data/data/" + TERMUX_PACKAGE + "/files/usr/bin 2>/dev/null || ls -la /data/user/0/" + TERMUX_PACKAGE + "/files/usr/bin 2>/dev/null");
+            FileLogger.log("[TERMUX_BIN_CONTENTS]\n" + lsBin.stdout);
+        }
+
         String username = "";
         if (isInstalled && uid > 0) {
-            ShellResult whoResult = RootShell.executeInTermux(uid, "$PREFIX/bin/whoami", null);
+            ShellResult whoResult = RootShell.executeInTermux(uid, "whoami || $PREFIX/bin/whoami", null);
             if (whoResult.isSuccess() && !whoResult.stdout.isEmpty()) {
                 username = whoResult.stdout.trim();
             } else {
@@ -100,8 +146,8 @@ public class TermuxManager {
             }
         }
 
-        FileLogger.log("[TERMUX_INFO] Installed: " + isInstalled + ", UID: " + uid + ", User: " + username);
-        return new TermuxInfo(isInstalled, uid, username);
+        FileLogger.log("[TERMUX_INFO] Installed: " + isInstalled + ", Initialized: " + isInitialized + ", SystemApp: " + isSystemApp + ", UID: " + uid + ", User: " + username + ", Path: " + packagePath);
+        return new TermuxInfo(isInstalled, isInitialized, isSystemApp, uid, username, packagePath);
     }
 
     private static int parseUidFromDumpsys(String dumpsysOut) {
@@ -122,11 +168,27 @@ public class TermuxManager {
         return -1;
     }
 
+    private static String parseCodePathFromDumpsys(String dumpsysOut) {
+        try {
+            int idx = dumpsysOut.indexOf("codePath=");
+            if (idx != -1) {
+                String sub = dumpsysOut.substring(idx + 9).trim();
+                int end = sub.indexOf('\n');
+                if (end != -1) {
+                    return sub.substring(0, end).trim();
+                }
+                return sub;
+            }
+        } catch (Exception ignored) {
+        }
+        return "";
+    }
+
     public static SSHStatus getSSHStatus(int termuxUid) {
-        ShellResult fileCheck = RootShell.executeCommand("[ -x /data/data/com.termux/files/usr/bin/sshd ] && echo 1");
+        ShellResult fileCheck = RootShell.executeCommand("[ -x /data/data/com.termux/files/usr/bin/sshd ] || [ -x /data/user/0/com.termux/files/usr/bin/sshd ] && echo 1");
         boolean sshdBinaryExists = "1".equals(fileCheck.stdout.trim());
 
-        ShellResult dpkgCheck = RootShell.executeInTermux(termuxUid, "$PREFIX/bin/dpkg -s openssh 2>/dev/null | grep -i 'Status:.*installed'", null);
+        ShellResult dpkgCheck = RootShell.executeInTermux(termuxUid, "dpkg -s openssh 2>/dev/null | grep -i 'Status:.*installed'", null);
         boolean dpkgInstalled = !dpkgCheck.stdout.trim().isEmpty();
 
         boolean isInstalled = sshdBinaryExists || dpkgInstalled;
@@ -160,13 +222,20 @@ public class TermuxManager {
     }
 
     public static boolean installSSH(int termuxUid, LogListener listener) {
+        if (listener != null) listener.onLog("=== Setting permissions on Termux binaries... ===");
+        RootShell.executeCommand("chmod -R 755 /data/data/" + TERMUX_PACKAGE + "/files/usr/bin 2>/dev/null || chmod -R 755 /data/user/0/" + TERMUX_PACKAGE + "/files/usr/bin 2>/dev/null || true");
+
         if (listener != null) listener.onLog("=== Updating package repositories... ===");
-        FileLogger.log("[ACTION] Starting pkg update...");
-        RootShell.executeInTermux(termuxUid, "$PREFIX/bin/pkg update -y || $PREFIX/bin/apt-get update -y", listener);
+        FileLogger.log("[ACTION] Starting package update...");
+
+        String updateCmd = "apt update -y || apt-get update -y || $PREFIX/bin/apt update -y || $PREFIX/bin/pkg update -y";
+        RootShell.executeInTermux(termuxUid, updateCmd, listener);
 
         if (listener != null) listener.onLog("=== Installing openssh package... ===");
         FileLogger.log("[ACTION] Installing openssh...");
-        ShellResult result = RootShell.executeInTermux(termuxUid, "$PREFIX/bin/pkg install -y openssh || $PREFIX/bin/apt-get install -y openssh", listener);
+
+        String installCmd = "apt install -y openssh || apt-get install -y openssh || $PREFIX/bin/apt install -y openssh || $PREFIX/bin/pkg install -y openssh";
+        ShellResult result = RootShell.executeInTermux(termuxUid, installCmd, listener);
 
         RootShell.executeInTermux(termuxUid, "chmod 755 $PREFIX/bin/sshd 2>/dev/null || true", listener);
 
@@ -183,16 +252,16 @@ public class TermuxManager {
     }
 
     public static boolean startSSH(int termuxUid, LogListener listener) {
-        if (listener != null) listener.onLog("=== Ensuring host keys exist ($PREFIX/bin/ssh-keygen -A)... ===");
+        if (listener != null) listener.onLog("=== Ensuring host keys exist (ssh-keygen -A)... ===");
         FileLogger.log("[ACTION] Generating host keys...");
-        RootShell.executeInTermux(termuxUid, "$PREFIX/bin/ssh-keygen -A", listener);
+        RootShell.executeInTermux(termuxUid, "ssh-keygen -A || $PREFIX/bin/ssh-keygen -A", listener);
 
         if (listener != null) listener.onLog("=== Ensuring runtime dirs exist ($PREFIX/var/run)... ===");
         RootShell.executeInTermux(termuxUid, "mkdir -p $PREFIX/var/run $PREFIX/etc/ssh", listener);
 
         if (listener != null) listener.onLog("=== Launching sshd server... ===");
         FileLogger.log("[ACTION] Launching sshd...");
-        ShellResult result = RootShell.executeInTermux(termuxUid, "$PREFIX/bin/sshd", listener);
+        ShellResult result = RootShell.executeInTermux(termuxUid, "sshd || $PREFIX/bin/sshd", listener);
 
         SSHStatus status = getSSHStatus(termuxUid);
         if (status.isRunning) {
@@ -227,7 +296,7 @@ public class TermuxManager {
         stopSSH(termuxUid, listener);
         if (listener != null) listener.onLog("=== Uninstalling openssh package... ===");
         FileLogger.log("[ACTION] Uninstalling openssh...");
-        ShellResult result = RootShell.executeInTermux(termuxUid, "$PREFIX/bin/pkg uninstall -y openssh || $PREFIX/bin/apt-get remove -y openssh", listener);
+        ShellResult result = RootShell.executeInTermux(termuxUid, "apt remove -y openssh || apt-get remove -y openssh || $PREFIX/bin/pkg uninstall -y openssh", listener);
 
         SSHStatus status = getSSHStatus(termuxUid);
         if (!status.isInstalled) {
@@ -249,7 +318,7 @@ public class TermuxManager {
             if (listener != null) listener.onLog("=== Setting Termux account password... ===");
             FileLogger.log("[ACTION] Setting Termux password...");
 
-            String cmd = "printf '%s\\n%s\\n' " + escapeShellArg(passStr) + " " + escapeShellArg(passStr) + " | $PREFIX/bin/passwd";
+            String cmd = "printf '%s\\n%s\\n' " + escapeShellArg(passStr) + " " + escapeShellArg(passStr) + " | (passwd || $PREFIX/bin/passwd)";
             ShellResult passResult = RootShell.executeInTermux(termuxUid, cmd, listener);
 
             if (listener != null) listener.onLog("=== Ensuring PasswordAuthentication yes in sshd_config... ===");
@@ -276,7 +345,7 @@ public class TermuxManager {
                 "mkdir -p $HOME/.ssh && " +
                 "chmod 700 $HOME/.ssh && " +
                 "rm -f $HOME/.ssh/id_ed25519 $HOME/.ssh/id_ed25519.pub && " +
-                "$PREFIX/bin/ssh-keygen -t ed25519 -f $HOME/.ssh/id_ed25519 -N '' -C 'SSHManager' && " +
+                "(ssh-keygen -t ed25519 -f $HOME/.ssh/id_ed25519 -N '' -C 'SSHManager' || $PREFIX/bin/ssh-keygen -t ed25519 -f $HOME/.ssh/id_ed25519 -N '' -C 'SSHManager') && " +
                 "cat $HOME/.ssh/id_ed25519.pub >> $HOME/.ssh/authorized_keys && " +
                 "sort -u $HOME/.ssh/authorized_keys -o $HOME/.ssh/authorized_keys && " +
                 "chmod 600 $HOME/.ssh/authorized_keys";
@@ -289,11 +358,11 @@ public class TermuxManager {
                     "mkdir -p $HOME/.ssh && " +
                     "chmod 700 $HOME/.ssh && " +
                     "rm -f $HOME/.ssh/id_rsa $HOME/.ssh/id_rsa.pub && " +
-                    "$PREFIX/bin/ssh-keygen -t rsa -b 4096 -f $HOME/.ssh/id_rsa -N '' -C 'SSHManager' && " +
+                    "(ssh-keygen -t rsa -b 4096 -f $HOME/.ssh/id_rsa -N '' -C 'SSHManager' || $PREFIX/bin/ssh-keygen -t rsa -b 4096 -f $HOME/.ssh/id_rsa -N '' -C 'SSHManager') && " +
                     "cat $HOME/.ssh/id_rsa.pub >> $HOME/.ssh/authorized_keys && " +
                     "sort -u $HOME/.ssh/authorized_keys -o $HOME/.ssh/authorized_keys && " +
                     "chmod 600 $HOME/.ssh/authorized_keys";
-            keyResult = RootShell.executeInTermux(termuxUid, rsaScript, listener);
+            RootShell.executeInTermux(termuxUid, rsaScript, listener);
         }
 
         if (listener != null) listener.onLog("=== Exporting key files to " + EXPORT_DIR + "... ===");
@@ -307,6 +376,19 @@ public class TermuxManager {
         if (listener != null) listener.onLog("=== Key pair generated & exported to " + EXPORT_DIR + " ===");
         FileLogger.log("[ACTION] Key pair generated & exported.");
         return true;
+    }
+
+    public static void launchTermux(Context context) {
+        try {
+            Intent intent = context.getPackageManager().getLaunchIntentForPackage(TERMUX_PACKAGE);
+            if (intent != null) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(intent);
+                return;
+            }
+        } catch (Exception ignored) {
+        }
+        RootShell.executeCommand("am start -n " + TERMUX_PACKAGE + "/.app.TermuxActivity 2>/dev/null || am start -n " + TERMUX_PACKAGE + "/com.termux.app.TermuxActivity 2>/dev/null || true");
     }
 
     public static List<NetworkAddress> getNetworkIPs() {

@@ -73,6 +73,8 @@ public class MainActivity extends AppCompatActivity {
     private MaterialButton btnExitApp;
     private MaterialButton btnRetryRoot;
     private MaterialButton btnRecheckTermux;
+    private MaterialButton btnLaunchTermux;
+    private TextView tvTermuxWarningText;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private TermuxManager.TermuxInfo currentTermuxInfo;
@@ -139,6 +141,8 @@ public class MainActivity extends AppCompatActivity {
         btnExitApp = findViewById(R.id.btnExitApp);
         btnRetryRoot = findViewById(R.id.btnRetryRoot);
         btnRecheckTermux = findViewById(R.id.btnRecheckTermux);
+        btnLaunchTermux = findViewById(R.id.btnLaunchTermux);
+        tvTermuxWarningText = findViewById(R.id.tvTermuxWarningText);
     }
 
     @Override
@@ -160,6 +164,7 @@ public class MainActivity extends AppCompatActivity {
         btnExitApp.setOnClickListener(v -> finish());
         btnRetryRoot.setOnClickListener(v -> checkEnvironmentAndRefresh(true));
         btnRecheckTermux.setOnClickListener(v -> checkEnvironmentAndRefresh(false));
+        btnLaunchTermux.setOnClickListener(v -> TermuxManager.launchTermux(MainActivity.this));
 
         btnInstallSSH.setOnClickListener(v -> performInstallSSH());
         btnStartSSH.setOnClickListener(v -> performStartSSH());
@@ -242,6 +247,23 @@ public class MainActivity extends AppCompatActivity {
                     if (getSupportActionBar() != null) {
                         getSupportActionBar().setSubtitle("Root: OK | Termux: NOT INSTALLED");
                     }
+                    tvTermuxWarningText.setText("Termux package (com.termux) was not found on this device in user or system partitions.");
+                    cardRootWarning.setVisibility(View.GONE);
+                    cardTermuxWarning.setVisibility(View.VISIBLE);
+                    setMainContentEnabled(false);
+                });
+                return;
+            }
+
+            if (!termuxInfo.isInitialized) {
+                appendLog("[INIT] Termux environment NOT initialized (usr/bin missing). Setup required.");
+                runOnUiThread(() -> {
+                    hideLoading();
+                    if (getSupportActionBar() != null) {
+                        getSupportActionBar().setSubtitle("Root: OK | Termux: SETUP REQUIRED");
+                    }
+                    String pathInfo = !termuxInfo.packagePath.isEmpty() ? "\nPath: " + termuxInfo.packagePath : "";
+                    tvTermuxWarningText.setText("Termux is installed" + (termuxInfo.isSystemApp ? " as a System App" : "") + pathInfo + ", but its command environment (usr/bin) was not found or has not been initialized. If Termux was recently installed or updated, please tap Launch Termux to open Termux once, then tap Re-check Termux.");
                     cardRootWarning.setVisibility(View.GONE);
                     cardTermuxWarning.setVisibility(View.VISIBLE);
                     setMainContentEnabled(false);
@@ -261,7 +283,8 @@ public class MainActivity extends AppCompatActivity {
             runOnUiThread(() -> {
                 hideLoading();
                 if (getSupportActionBar() != null) {
-                    getSupportActionBar().setSubtitle("Termux UID: " + termuxInfo.uid + " | " + (sshStatus.isRunning ? "SSH Running" : "SSH Stopped"));
+                    String sysLabel = termuxInfo.isSystemApp ? " (System)" : "";
+                    getSupportActionBar().setSubtitle("UID: " + termuxInfo.uid + sysLabel + " | " + (sshStatus.isRunning ? "SSH Running" : "SSH Stopped"));
                 }
                 cardRootWarning.setVisibility(View.GONE);
                 cardTermuxWarning.setVisibility(View.GONE);
