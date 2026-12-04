@@ -126,13 +126,10 @@ public class TermuxManager {
         boolean isInitialized = false;
         if (isInstalled) {
             ShellResult initCheck = RootShell.executeCommand(
-                    "[ -d /data/data/" + TERMUX_PACKAGE + "/files/usr/bin ] && [ \"$(ls -A /data/data/" + TERMUX_PACKAGE + "/files/usr/bin 2>/dev/null)\" ] && echo 1 || " +
-                    "[ -d /data/user/0/" + TERMUX_PACKAGE + "/files/usr/bin ] && [ \"$(ls -A /data/user/0/" + TERMUX_PACKAGE + "/files/usr/bin 2>/dev/null)\" ] && echo 1"
+                    "if [ -d /data/data/" + TERMUX_PACKAGE + "/files/usr/bin ] && [ -n \"$(ls -A /data/data/" + TERMUX_PACKAGE + "/files/usr/bin 2>/dev/null)\" ]; then echo 1; " +
+                    "elif [ -d /data/user/0/" + TERMUX_PACKAGE + "/files/usr/bin ] && [ -n \"$(ls -A /data/user/0/" + TERMUX_PACKAGE + "/files/usr/bin 2>/dev/null)\" ]; then echo 1; fi"
             );
             isInitialized = "1".equals(initCheck.stdout.trim());
-
-            ShellResult lsBin = RootShell.executeCommand("ls -la /data/data/" + TERMUX_PACKAGE + "/files/usr/bin 2>/dev/null || ls -la /data/user/0/" + TERMUX_PACKAGE + "/files/usr/bin 2>/dev/null");
-            FileLogger.log("[TERMUX_BIN_CONTENTS]\n" + lsBin.stdout);
         }
 
         String username = "";
@@ -153,8 +150,13 @@ public class TermuxManager {
     private static int parseUidFromDumpsys(String dumpsysOut) {
         try {
             int idx = dumpsysOut.indexOf("userId=");
+            int offset = 7;
+            if (idx == -1) {
+                idx = dumpsysOut.indexOf("appId=");
+                offset = 6;
+            }
             if (idx != -1) {
-                String sub = dumpsysOut.substring(idx + 7).trim();
+                String sub = dumpsysOut.substring(idx + offset).trim();
                 int end = 0;
                 while (end < sub.length() && Character.isDigit(sub.charAt(end))) {
                     end++;
@@ -195,7 +197,7 @@ public class TermuxManager {
 
         boolean isRunning = false;
         if (isInstalled) {
-            ShellResult pgrepCheck = RootShell.executeCommand("pgrep -f sshd || pidof sshd || netstat -tlpn 2>/dev/null | grep sshd");
+            ShellResult pgrepCheck = RootShell.executeCommand("pgrep -x sshd || pidof sshd || netstat -tlpn 2>/dev/null | grep sshd");
             isRunning = !pgrepCheck.stdout.trim().isEmpty();
         }
 
@@ -222,19 +224,33 @@ public class TermuxManager {
     }
 
     public static boolean installSSH(int termuxUid, LogListener listener) {
-        if (listener != null) listener.onLog("=== Setting permissions on Termux binaries... ===");
-        RootShell.executeCommand("chmod -R 755 /data/data/" + TERMUX_PACKAGE + "/files/usr/bin 2>/dev/null || chmod -R 755 /data/user/0/" + TERMUX_PACKAGE + "/files/usr/bin 2>/dev/null || true");
+        if (listener != null) listener.onLog("=== Ensuring Termux ownership and permissions... ===");
+        if (termuxUid > 0) {
+            RootShell.executeCommand(
+                    "chown -R " + termuxUid + ":" + termuxUid + " /data/data/" + TERMUX_PACKAGE + "/files 2>/dev/null || " +
+                    "chown -R " + termuxUid + ":" + termuxUid + " /data/user/0/" + TERMUX_PACKAGE + "/files 2>/dev/null || true"
+            );
+        }
+        RootShell.executeCommand(
+                "chmod -R u+rwX /data/data/" + TERMUX_PACKAGE + "/files/usr/bin /data/data/" + TERMUX_PACKAGE + "/files/usr/lib/apt 2>/dev/null || " +
+                "chmod -R u+rwX /data/user/0/" + TERMUX_PACKAGE + "/files/usr/bin /data/user/0/" + TERMUX_PACKAGE + "/files/usr/lib/apt 2>/dev/null || true"
+        );
+
+        RootShell.executeInTermux(termuxUid, "dpkg --configure -a 2>/dev/null || true", listener);
 
         if (listener != null) listener.onLog("=== Updating package repositories... ===");
         FileLogger.log("[ACTION] Starting package update...");
 
-        String updateCmd = "apt update -y || apt-get update -y || $PREFIX/bin/apt update -y || $PREFIX/bin/pkg update -y";
+        String updateCmd = "apt-get update -y || apt update -y || $PREFIX/bin/pkg update -y";
         RootShell.executeInTermux(termuxUid, updateCmd, listener);
 
         if (listener != null) listener.onLog("=== Installing openssh package... ===");
         FileLogger.log("[ACTION] Installing openssh...");
 
-        String installCmd = "apt install -y openssh || apt-get install -y openssh || $PREFIX/bin/apt install -y openssh || $PREFIX/bin/pkg install -y openssh";
+        String installCmd =
+                "apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold openssh || " +
+                "apt install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold openssh || " +
+                "$PREFIX/bin/pkg install -y openssh";
         ShellResult result = RootShell.executeInTermux(termuxUid, installCmd, listener);
 
         RootShell.executeInTermux(termuxUid, "chmod 755 $PREFIX/bin/sshd 2>/dev/null || true", listener);
@@ -278,7 +294,7 @@ public class TermuxManager {
     public static boolean stopSSH(int termuxUid, LogListener listener) {
         if (listener != null) listener.onLog("=== Stopping sshd daemon... ===");
         FileLogger.log("[ACTION] Stopping sshd...");
-        RootShell.executeCommand("pkill -9 -f sshd || killall -9 sshd || true", listener);
+        RootShell.executeCommand("pkill -9 -x sshd || killall -9 sshd || true", listener);
 
         SSHStatus status = getSSHStatus(termuxUid);
         if (!status.isRunning) {
@@ -367,8 +383,12 @@ public class TermuxManager {
 
         if (listener != null) listener.onLog("=== Exporting key files to " + EXPORT_DIR + "... ===");
         String exportScript =
+                "TERMUX_HOME=/data/data/" + TERMUX_PACKAGE + "/files/home\n" +
+                "if [ ! -d \"$TERMUX_HOME/.ssh\" ] && [ -d /data/user/0/" + TERMUX_PACKAGE + "/files/home/.ssh ]; then\n" +
+                "  TERMUX_HOME=/data/user/0/" + TERMUX_PACKAGE + "/files/home\n" +
+                "fi\n" +
                 "mkdir -p " + EXPORT_DIR + " && " +
-                "cp $HOME/.ssh/id_* " + EXPORT_DIR + "/ 2>/dev/null || true && " +
+                "cp \"$TERMUX_HOME\"/.ssh/id_* " + EXPORT_DIR + "/ 2>/dev/null || true && " +
                 "chmod 644 " + EXPORT_DIR + "/* 2>/dev/null || true";
 
         RootShell.executeCommand(exportScript, listener);
