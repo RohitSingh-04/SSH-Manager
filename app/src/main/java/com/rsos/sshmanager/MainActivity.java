@@ -7,6 +7,8 @@ import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.view.LayoutInflater;
+import android.view.Menu;
+import android.view.MenuItem;
 import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
@@ -17,6 +19,7 @@ import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.Toolbar;
 import androidx.core.graphics.Insets;
@@ -28,9 +31,9 @@ import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.textfield.TextInputEditText;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -97,14 +100,11 @@ public class MainActivity extends AppCompatActivity {
 
     private void initViews() {
         toolbar = findViewById(R.id.toolbar);
-        toolbar.inflateMenu(R.menu.main_menu);
-        toolbar.setOnMenuItemClickListener(item -> {
-            if (item.getItemId() == R.id.action_refresh) {
-                checkEnvironmentAndRefresh(true);
-                return true;
-            }
-            return false;
-        });
+        setSupportActionBar(toolbar);
+        if (getSupportActionBar() != null) {
+            getSupportActionBar().setTitle(R.string.app_name);
+            getSupportActionBar().setSubtitle("Root: Active | Termux SSH");
+        }
 
         cardRootWarning = findViewById(R.id.cardRootWarning);
         cardTermuxWarning = findViewById(R.id.cardTermuxWarning);
@@ -141,6 +141,21 @@ public class MainActivity extends AppCompatActivity {
         btnRecheckTermux = findViewById(R.id.btnRecheckTermux);
     }
 
+    @Override
+    public boolean onCreateOptionsMenu(Menu menu) {
+        getMenuInflater().inflate(R.menu.main_menu, menu);
+        return true;
+    }
+
+    @Override
+    public boolean onOptionsItemSelected(@NonNull MenuItem item) {
+        if (item.getItemId() == R.id.action_refresh) {
+            checkEnvironmentAndRefresh(true);
+            return true;
+        }
+        return super.onOptionsItemSelected(item);
+    }
+
     private void setupListeners() {
         btnExitApp.setOnClickListener(v -> finish());
         btnRetryRoot.setOnClickListener(v -> checkEnvironmentAndRefresh(true));
@@ -155,7 +170,10 @@ public class MainActivity extends AppCompatActivity {
         btnGenerateKey.setOnClickListener(v -> performGenerateKey());
         btnCopyCommand.setOnClickListener(v -> copySSHCommandToClipboard());
 
-        btnClearLogs.setOnClickListener(v -> tvConsoleLogs.setText("Logs cleared.\n"));
+        btnClearLogs.setOnClickListener(v -> {
+            tvConsoleLogs.setText("Logs cleared.\n");
+            FileLogger.clearLogs();
+        });
 
         spinnerIPAddress.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
@@ -201,6 +219,9 @@ public class MainActivity extends AppCompatActivity {
                 appendLog("[INIT] Root check FAILED or denied.");
                 runOnUiThread(() -> {
                     hideLoading();
+                    if (getSupportActionBar() != null) {
+                        getSupportActionBar().setSubtitle("Root: DENIED");
+                    }
                     cardRootWarning.setVisibility(View.VISIBLE);
                     cardTermuxWarning.setVisibility(View.GONE);
                     setMainContentEnabled(false);
@@ -218,6 +239,9 @@ public class MainActivity extends AppCompatActivity {
                 appendLog("[INIT] Termux package (com.termux) NOT found.");
                 runOnUiThread(() -> {
                     hideLoading();
+                    if (getSupportActionBar() != null) {
+                        getSupportActionBar().setSubtitle("Root: OK | Termux: NOT INSTALLED");
+                    }
                     cardRootWarning.setVisibility(View.GONE);
                     cardTermuxWarning.setVisibility(View.VISIBLE);
                     setMainContentEnabled(false);
@@ -232,11 +256,13 @@ public class MainActivity extends AppCompatActivity {
             currentSSHStatus = sshStatus;
 
             List<TermuxManager.NetworkAddress> ips = TermuxManager.getNetworkIPs();
-
             String hostname = TermuxManager.getHostname();
 
             runOnUiThread(() -> {
                 hideLoading();
+                if (getSupportActionBar() != null) {
+                    getSupportActionBar().setSubtitle("Termux UID: " + termuxInfo.uid + " | " + (sshStatus.isRunning ? "SSH Running" : "SSH Stopped"));
+                }
                 cardRootWarning.setVisibility(View.GONE);
                 cardTermuxWarning.setVisibility(View.GONE);
                 setMainContentEnabled(true);
@@ -261,11 +287,11 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void updateUI(TermuxManager.TermuxInfo termuxInfo, TermuxManager.SSHStatus sshStatus, List<TermuxManager.NetworkAddress> ips, String hostname) {
-        tvTermuxUidInfo.setText("UID: " + termuxInfo.uid + " (" + termuxInfo.username + ")");
+        tvTermuxUidInfo.setText(String.format(Locale.US, "UID: %d (%s)", termuxInfo.uid, termuxInfo.username));
         tvUsername.setText(termuxInfo.username);
         tvHostname.setText(hostname);
         tvPort.setText(String.valueOf(sshStatus.port));
-        tvPassAuthStatus.setText("Password Login: " + (sshStatus.passwordAuthEnabled ? "Enabled" : "Disabled"));
+        tvPassAuthStatus.setText(String.format("Password Login: %s", sshStatus.passwordAuthEnabled ? "Enabled" : "Disabled"));
 
         if (!sshStatus.isInstalled) {
             setBadgeStatus("Not Installed", "#757575");

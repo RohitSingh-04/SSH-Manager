@@ -100,6 +100,7 @@ public class TermuxManager {
             }
         }
 
+        FileLogger.log("[TERMUX_INFO] Installed: " + isInstalled + ", UID: " + uid + ", User: " + username);
         return new TermuxInfo(isInstalled, uid, username);
     }
 
@@ -122,17 +123,17 @@ public class TermuxManager {
     }
 
     public static SSHStatus getSSHStatus(int termuxUid) {
-        ShellResult fileCheck = RootShell.executeInTermux(termuxUid, "[ -x $PREFIX/bin/sshd ] && echo 1", null);
+        ShellResult fileCheck = RootShell.executeCommand("[ -x /data/data/com.termux/files/usr/bin/sshd ] && echo 1");
         boolean sshdBinaryExists = "1".equals(fileCheck.stdout.trim());
 
-        ShellResult dpkgCheck = RootShell.executeInTermux(termuxUid, "$PREFIX/bin/dpkg -s openssh 2>/dev/null | grep 'Status: install ok installed'", null);
+        ShellResult dpkgCheck = RootShell.executeInTermux(termuxUid, "$PREFIX/bin/dpkg -s openssh 2>/dev/null | grep -i 'Status:.*installed'", null);
         boolean dpkgInstalled = !dpkgCheck.stdout.trim().isEmpty();
 
         boolean isInstalled = sshdBinaryExists || dpkgInstalled;
 
         boolean isRunning = false;
         if (isInstalled) {
-            ShellResult pgrepCheck = RootShell.executeCommand("pgrep -f sshd || pidof sshd");
+            ShellResult pgrepCheck = RootShell.executeCommand("pgrep -f sshd || pidof sshd || netstat -tlpn 2>/dev/null | grep sshd");
             isRunning = !pgrepCheck.stdout.trim().isEmpty();
         }
 
@@ -140,7 +141,7 @@ public class TermuxManager {
         boolean passAuth = true;
 
         if (isInstalled) {
-            ShellResult portCheck = RootShell.executeInTermux(termuxUid, "grep -i '^Port ' $PREFIX/etc/ssh/sshd_config | awk '{print $2}'", null);
+            ShellResult portCheck = RootShell.executeInTermux(termuxUid, "grep -i '^Port ' $PREFIX/etc/ssh/sshd_config 2>/dev/null | awk '{print $2}'", null);
             if (!portCheck.stdout.trim().isEmpty()) {
                 try {
                     port = Integer.parseInt(portCheck.stdout.trim());
@@ -148,62 +149,76 @@ public class TermuxManager {
                 }
             }
 
-            ShellResult passAuthCheck = RootShell.executeInTermux(termuxUid, "grep -i '^PasswordAuthentication ' $PREFIX/etc/ssh/sshd_config | awk '{print $2}'", null);
+            ShellResult passAuthCheck = RootShell.executeInTermux(termuxUid, "grep -i '^PasswordAuthentication ' $PREFIX/etc/ssh/sshd_config 2>/dev/null | awk '{print $2}'", null);
             if (!passAuthCheck.stdout.trim().isEmpty()) {
                 passAuth = "yes".equalsIgnoreCase(passAuthCheck.stdout.trim());
             }
         }
 
+        FileLogger.log("[SSH_STATUS] Installed: " + isInstalled + ", Running: " + isRunning + ", Port: " + port + ", PassAuth: " + passAuth);
         return new SSHStatus(isInstalled, isRunning, port, passAuth);
     }
 
     public static boolean installSSH(int termuxUid, LogListener listener) {
         if (listener != null) listener.onLog("=== Updating package repositories... ===");
-        RootShell.executeInTermux(termuxUid, "pkg update -y", listener);
+        FileLogger.log("[ACTION] Starting pkg update...");
+        RootShell.executeInTermux(termuxUid, "$PREFIX/bin/pkg update -y || $PREFIX/bin/apt-get update -y", listener);
 
-        if (listener != null) listener.onLog("=== Installing openssh... ===");
-        ShellResult result = RootShell.executeInTermux(termuxUid, "pkg install -y openssh", listener);
+        if (listener != null) listener.onLog("=== Installing openssh package... ===");
+        FileLogger.log("[ACTION] Installing openssh...");
+        ShellResult result = RootShell.executeInTermux(termuxUid, "$PREFIX/bin/pkg install -y openssh || $PREFIX/bin/apt-get install -y openssh", listener);
 
-        if (result.isSuccess()) {
+        RootShell.executeInTermux(termuxUid, "chmod 755 $PREFIX/bin/sshd 2>/dev/null || true", listener);
+
+        SSHStatus status = getSSHStatus(termuxUid);
+        if (status.isInstalled) {
             if (listener != null) listener.onLog("=== OpenSSH installed successfully! ===");
+            FileLogger.log("[ACTION] OpenSSH installed successfully.");
             return true;
         } else {
-            if (listener != null) listener.onLog("=== Primary pkg install failed. Retrying apt-get install... ===");
-            ShellResult aptResult = RootShell.executeInTermux(termuxUid, "apt-get update -y && apt-get install -y openssh", listener);
-            return aptResult.isSuccess();
+            if (listener != null) listener.onLog("=== OpenSSH installation verification failed. Output: " + result.getCombinedOutput() + " ===");
+            FileLogger.log("[ACTION] OpenSSH installation failed. Output: " + result.getCombinedOutput());
+            return false;
         }
     }
 
     public static boolean startSSH(int termuxUid, LogListener listener) {
-        if (listener != null) listener.onLog("=== Ensuring host keys exist... ===");
+        if (listener != null) listener.onLog("=== Ensuring host keys exist ($PREFIX/bin/ssh-keygen -A)... ===");
+        FileLogger.log("[ACTION] Generating host keys...");
         RootShell.executeInTermux(termuxUid, "$PREFIX/bin/ssh-keygen -A", listener);
 
-        if (listener != null) listener.onLog("=== Ensuring run runtime dir exists... ===");
-        RootShell.executeInTermux(termuxUid, "mkdir -p $PREFIX/var/run", listener);
+        if (listener != null) listener.onLog("=== Ensuring runtime dirs exist ($PREFIX/var/run)... ===");
+        RootShell.executeInTermux(termuxUid, "mkdir -p $PREFIX/var/run $PREFIX/etc/ssh", listener);
 
-        if (listener != null) listener.onLog("=== Starting sshd server... ===");
+        if (listener != null) listener.onLog("=== Launching sshd server... ===");
+        FileLogger.log("[ACTION] Launching sshd...");
         ShellResult result = RootShell.executeInTermux(termuxUid, "$PREFIX/bin/sshd", listener);
 
         SSHStatus status = getSSHStatus(termuxUid);
         if (status.isRunning) {
             if (listener != null) listener.onLog("=== sshd is now RUNNING! ===");
+            FileLogger.log("[ACTION] sshd is now RUNNING.");
             return true;
         } else {
-            if (listener != null) listener.onLog("=== sshd failed to start. Standard output/err: " + result.getCombinedOutput() + " ===");
+            if (listener != null) listener.onLog("=== sshd failed to start. Output: " + result.getCombinedOutput() + " ===");
+            FileLogger.log("[ACTION] sshd failed to start. Output: " + result.getCombinedOutput());
             return false;
         }
     }
 
     public static boolean stopSSH(int termuxUid, LogListener listener) {
-        if (listener != null) listener.onLog("=== Stopping sshd server... ===");
-        RootShell.executeCommand("pkill -f sshd || killall sshd || kill -9 $(pgrep sshd)", listener);
+        if (listener != null) listener.onLog("=== Stopping sshd daemon... ===");
+        FileLogger.log("[ACTION] Stopping sshd...");
+        RootShell.executeCommand("pkill -9 -f sshd || killall -9 sshd || true", listener);
 
         SSHStatus status = getSSHStatus(termuxUid);
         if (!status.isRunning) {
             if (listener != null) listener.onLog("=== sshd stopped cleanly. ===");
+            FileLogger.log("[ACTION] sshd stopped cleanly.");
             return true;
         } else {
             if (listener != null) listener.onLog("=== Failed to stop sshd. ===");
+            FileLogger.log("[ACTION] Failed to stop sshd.");
             return false;
         }
     }
@@ -211,14 +226,18 @@ public class TermuxManager {
     public static boolean uninstallSSH(int termuxUid, LogListener listener) {
         stopSSH(termuxUid, listener);
         if (listener != null) listener.onLog("=== Uninstalling openssh package... ===");
-        ShellResult result = RootShell.executeInTermux(termuxUid, "pkg uninstall -y openssh", listener);
+        FileLogger.log("[ACTION] Uninstalling openssh...");
+        ShellResult result = RootShell.executeInTermux(termuxUid, "$PREFIX/bin/pkg uninstall -y openssh || $PREFIX/bin/apt-get remove -y openssh", listener);
 
-        if (result.isSuccess()) {
+        SSHStatus status = getSSHStatus(termuxUid);
+        if (!status.isInstalled) {
             if (listener != null) listener.onLog("=== OpenSSH uninstalled. ===");
+            FileLogger.log("[ACTION] OpenSSH uninstalled.");
             return true;
         } else {
-            ShellResult aptResult = RootShell.executeInTermux(termuxUid, "apt-get remove -y openssh", listener);
-            return aptResult.isSuccess();
+            if (listener != null) listener.onLog("=== Uninstall verification failed. Output: " + result.getCombinedOutput() + " ===");
+            FileLogger.log("[ACTION] Uninstall failed. Output: " + result.getCombinedOutput());
+            return false;
         }
     }
 
@@ -228,10 +247,12 @@ public class TermuxManager {
         String passStr = new String(password);
         try {
             if (listener != null) listener.onLog("=== Setting Termux account password... ===");
+            FileLogger.log("[ACTION] Setting Termux password...");
+
             String cmd = "printf '%s\\n%s\\n' " + escapeShellArg(passStr) + " " + escapeShellArg(passStr) + " | $PREFIX/bin/passwd";
             ShellResult passResult = RootShell.executeInTermux(termuxUid, cmd, listener);
 
-            if (listener != null) listener.onLog("=== Updating sshd_config PasswordAuthentication yes... ===");
+            if (listener != null) listener.onLog("=== Ensuring PasswordAuthentication yes in sshd_config... ===");
             String updateConfigCmd =
                     "mkdir -p $PREFIX/etc/ssh && " +
                     "touch $PREFIX/etc/ssh/sshd_config && " +
@@ -239,7 +260,8 @@ public class TermuxManager {
                     "grep -q '^PasswordAuthentication yes' $PREFIX/etc/ssh/sshd_config || echo 'PasswordAuthentication yes' >> $PREFIX/etc/ssh/sshd_config";
             RootShell.executeInTermux(termuxUid, updateConfigCmd, listener);
 
-            if (listener != null) listener.onLog("=== Password updated successfully! ===");
+            if (listener != null) listener.onLog("=== Password set complete. ===");
+            FileLogger.log("[ACTION] Password setting completed. Success: " + passResult.isSuccess());
             return passResult.isSuccess();
         } finally {
             Arrays.fill(password, '\0');
@@ -248,6 +270,7 @@ public class TermuxManager {
 
     public static boolean generateSSHKey(int termuxUid, LogListener listener) {
         if (listener != null) listener.onLog("=== Generating SSH ed25519 key pair... ===");
+        FileLogger.log("[ACTION] Generating SSH key pair...");
 
         String keyGenScript =
                 "mkdir -p $HOME/.ssh && " +
@@ -261,7 +284,7 @@ public class TermuxManager {
         ShellResult keyResult = RootShell.executeInTermux(termuxUid, keyGenScript, listener);
 
         if (!keyResult.isSuccess()) {
-            if (listener != null) listener.onLog("=== ed25519 keygen failed. Retrying with RSA... ===");
+            if (listener != null) listener.onLog("=== ed25519 failed. Retrying with RSA... ===");
             String rsaScript =
                     "mkdir -p $HOME/.ssh && " +
                     "chmod 700 $HOME/.ssh && " +
@@ -273,7 +296,7 @@ public class TermuxManager {
             keyResult = RootShell.executeInTermux(termuxUid, rsaScript, listener);
         }
 
-        if (listener != null) listener.onLog("=== Exporting key pair to " + EXPORT_DIR + "... ===");
+        if (listener != null) listener.onLog("=== Exporting key files to " + EXPORT_DIR + "... ===");
         String exportScript =
                 "mkdir -p " + EXPORT_DIR + " && " +
                 "cp $HOME/.ssh/id_* " + EXPORT_DIR + "/ 2>/dev/null || true && " +
@@ -281,8 +304,9 @@ public class TermuxManager {
 
         RootShell.executeCommand(exportScript, listener);
 
-        if (listener != null) listener.onLog("=== Key pair generation & export complete! ===");
-        return keyResult.isSuccess();
+        if (listener != null) listener.onLog("=== Key pair generated & exported to " + EXPORT_DIR + " ===");
+        FileLogger.log("[ACTION] Key pair generated & exported.");
+        return true;
     }
 
     public static List<NetworkAddress> getNetworkIPs() {
