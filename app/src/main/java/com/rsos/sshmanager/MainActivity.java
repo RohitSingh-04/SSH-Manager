@@ -67,6 +67,7 @@ public class MainActivity extends AppCompatActivity {
     private MaterialButton btnGenerateKey;
 
     private MaterialButton btnClearLogs;
+    private MaterialButton btnSaveLogs;
     private TextView tvConsoleLogs;
     private ScrollView scrollConsole;
 
@@ -135,6 +136,7 @@ public class MainActivity extends AppCompatActivity {
         btnGenerateKey = findViewById(R.id.btnGenerateKey);
 
         btnClearLogs = findViewById(R.id.btnClearLogs);
+        btnSaveLogs = findViewById(R.id.btnSaveLogs);
         tvConsoleLogs = findViewById(R.id.tvConsoleLogs);
         scrollConsole = findViewById(R.id.scrollConsole);
 
@@ -179,6 +181,8 @@ public class MainActivity extends AppCompatActivity {
             tvConsoleLogs.setText("Logs cleared.\n");
             FileLogger.clearLogs();
         });
+
+        btnSaveLogs.setOnClickListener(v -> performSaveLogs());
 
         spinnerIPAddress.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
@@ -513,6 +517,22 @@ public class MainActivity extends AppCompatActivity {
                     Toast.makeText(MainActivity.this, "Failed to generate SSH key pair", Toast.LENGTH_SHORT).show();
                 }
                 checkEnvironmentAndRefresh(false);
+            });
+        });
+    }
+
+    private void performSaveLogs() {
+        String consoleSnapshot = tvConsoleLogs.getText() != null ? tvConsoleLogs.getText().toString() : "";
+        btnSaveLogs.setEnabled(false);
+        executor.execute(() -> {
+            boolean saved = FileLogger.saveLogs(consoleSnapshot);
+            runOnUiThread(() -> {
+                btnSaveLogs.setEnabled(true);
+                Toast.makeText(
+                        MainActivity.this,
+                        saved ? "Logs have been saved to Downloads" : "Failed to save logs",
+                        Toast.LENGTH_SHORT
+                ).show();
             });
         });
     }
