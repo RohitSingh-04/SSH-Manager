@@ -57,6 +57,7 @@ public class MainActivity extends AppCompatActivity {
     private MaterialButton btnUninstallSSH;
 
     private MaterialSwitch switchRebootProtection;
+    private MaterialSwitch switchAutoReloadIP;
 
     private Spinner spinnerIPAddress;
     private TextView tvPort;
@@ -83,6 +84,7 @@ public class MainActivity extends AppCompatActivity {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private TermuxManager.TermuxInfo currentTermuxInfo;
     private TermuxManager.SSHStatus currentSSHStatus;
+    private NetworkMonitor networkMonitor;
 
     private final LogListener logListener = this::appendLog;
 
@@ -101,7 +103,20 @@ public class MainActivity extends AppCompatActivity {
 
         initViews();
         setupListeners();
+        initNetworkMonitor();
         checkEnvironmentAndRefresh(true);
+    }
+
+    private void initNetworkMonitor() {
+        networkMonitor = new NetworkMonitor(this);
+        networkMonitor.setListener((currentIPs, sshReloaded) -> {
+            appendLog("[NETWORK] Network IP change detected. Refreshing UI...");
+            checkEnvironmentAndRefresh(false);
+            if (sshReloaded) {
+                Toast.makeText(MainActivity.this, "SSH reloaded due to IP change", Toast.LENGTH_SHORT).show();
+            }
+        });
+        networkMonitor.startMonitoring();
     }
 
     private void initViews() {
@@ -149,6 +164,7 @@ public class MainActivity extends AppCompatActivity {
         btnLaunchTermux = findViewById(R.id.btnLaunchTermux);
         tvTermuxWarningText = findViewById(R.id.tvTermuxWarningText);
         switchRebootProtection = findViewById(R.id.switchRebootProtection);
+        switchAutoReloadIP = findViewById(R.id.switchAutoReloadIP);
     }
 
     @Override
@@ -204,6 +220,13 @@ public class MainActivity extends AppCompatActivity {
             PreferencesManager.setRebootProtectionEnabled(MainActivity.this, isChecked);
             appendLog("[PREF] Reboot Protection set to: " + (isChecked ? "ENABLED" : "DISABLED"));
             Toast.makeText(MainActivity.this, "Reboot Protection " + (isChecked ? "Enabled" : "Disabled"), Toast.LENGTH_SHORT).show();
+        });
+
+        switchAutoReloadIP.setChecked(PreferencesManager.isAutoReloadOnIPChangeEnabled(this));
+        switchAutoReloadIP.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            PreferencesManager.setAutoReloadOnIPChangeEnabled(MainActivity.this, isChecked);
+            appendLog("[PREF] Auto Reload on IP Change set to: " + (isChecked ? "ENABLED" : "DISABLED"));
+            Toast.makeText(MainActivity.this, "Auto Reload on IP Change " + (isChecked ? "Enabled" : "Disabled"), Toast.LENGTH_SHORT).show();
         });
     }
 
@@ -367,6 +390,14 @@ public class MainActivity extends AppCompatActivity {
             PreferencesManager.setRebootProtectionEnabled(MainActivity.this, isChecked);
             appendLog("[PREF] Reboot Protection set to: " + (isChecked ? "ENABLED" : "DISABLED"));
             Toast.makeText(MainActivity.this, "Reboot Protection " + (isChecked ? "Enabled" : "Disabled"), Toast.LENGTH_SHORT).show();
+        });
+
+        switchAutoReloadIP.setOnCheckedChangeListener(null);
+        switchAutoReloadIP.setChecked(PreferencesManager.isAutoReloadOnIPChangeEnabled(this));
+        switchAutoReloadIP.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            PreferencesManager.setAutoReloadOnIPChangeEnabled(MainActivity.this, isChecked);
+            appendLog("[PREF] Auto Reload on IP Change set to: " + (isChecked ? "ENABLED" : "DISABLED"));
+            Toast.makeText(MainActivity.this, "Auto Reload on IP Change " + (isChecked ? "Enabled" : "Disabled"), Toast.LENGTH_SHORT).show();
         });
 
         ArrayAdapter<TermuxManager.NetworkAddress> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, ips);
@@ -579,6 +610,9 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (networkMonitor != null) {
+            networkMonitor.stopMonitoring();
+        }
         executor.shutdown();
     }
 }

@@ -12,6 +12,8 @@ Built with Java and Android SDK, SSH Manager bridges Android's root environment 
 
 - **One-Tap SSH Management** - Install OpenSSH and start or stop the SSH daemon directly from the application.
 - **Termux Integration** - Detects Termux, retrieves its application UID, and executes package-management commands in the correct user environment.
+- **Reboot Protection** - Toggle auto-start for the SSH daemon on device reboot, intelligently starting SSH only if it was running prior to reboot.
+- **Auto Reload on IP Change** - Monitors network IP changes in real-time, automatically restarting the SSH daemon and updating connection strings when changing networks.
 - **Root Integration** - Uses root privileges to interact with Termux, including support for system-installed Termux configurations.
 - **SSH Authentication** - Supports password-based and SSH key-based authentication.
 - **Connection Information** - Retrieve device IP addresses, SSH port, hostname, and connection commands.
@@ -19,6 +21,12 @@ Built with Java and Android SDK, SSH Manager bridges Android's root environment 
 - **Execution Logs** - View command execution logs and export them manually to the Downloads folder.
 - **Service Monitoring** - Check SSH daemon status and manage its lifecycle.
 - **Material Design UI** - Manage SSH services through a straightforward Android interface.
+
+## Screenshots
+
+| Main Dashboard | Connection & Auth | Automation Settings |
+| :---: | :---: | :---: |
+| <img src="screenshots/dashboard.png" width="250" alt="Main Dashboard" /> | <img src="screenshots/connection.png" width="250" alt="Connection Details" /> | <img src="screenshots/automation.png" width="250" alt="Automation Settings" /> |
 
 ## Requirements
 
@@ -214,24 +222,27 @@ app/build/outputs/apk/debug/app-debug.apk
 
 ```text
 SSH-Manager/
-³
-ÃÄÄ app/
-³   ÀÄÄ src/
-³       ÃÄÄ main/
-³       ³   ÃÄÄ java/
-³       ³   ³   ÀÄÄ com/rsos/sshmanager/
-³       ³   ³       ÃÄÄ MainActivity.java
-³       ³   ³       ÀÄÄ ...
-³       ³   ÃÄÄ res/
-³       ³   ÀÄÄ AndroidManifest.xml
-³       ³
-³       ÀÄÄ test/
-³
-ÃÄÄ gradle/
-ÃÄÄ build.gradle.kts
-ÃÄÄ settings.gradle.kts
-ÃÄÄ gradle.properties
-ÀÄÄ gradlew
+â”œâ”€â”€ app/
+â”‚   â””â”€â”€ src/
+â”‚       â””â”€â”€ main/
+â”‚           â”œâ”€â”€ java/
+â”‚           â”‚   â””â”€â”€ com/rsos/sshmanager/
+â”‚           â”‚       â”œâ”€â”€ MainActivity.java
+â”‚           â”‚       â”œâ”€â”€ BootReceiver.java
+â”‚           â”‚       â”œâ”€â”€ NetworkMonitor.java
+â”‚           â”‚       â”œâ”€â”€ PreferencesManager.java
+â”‚           â”‚       â”œâ”€â”€ RootShell.java
+â”‚           â”‚       â”œâ”€â”€ TermuxManager.java
+â”‚           â”‚       â”œâ”€â”€ FileLogger.java
+â”‚           â”‚       â””â”€â”€ ShellResult.java
+â”‚           â”œâ”€â”€ res/
+â”‚           â””â”€â”€ AndroidManifest.xml
+â”‚
+â”œâ”€â”€ gradle/
+â”œâ”€â”€ build.gradle.kts
+â”œâ”€â”€ settings.gradle.kts
+â”œâ”€â”€ gradle.properties
+â””â”€â”€ gradlew
 ```
 
 ## Verification
@@ -279,4 +290,4 @@ Add your chosen open-source license here before distributing the project.
 
 **Developed by [Rohit Singh](https://github.com/RohitSingh-04)**
 
-[GitHub Repository](https://github.com/RohitSingh-04/SSH-Manager) ú [Report an Issue](https://github.com/RohitSingh-04/SSH-Manager/issues) ú [Releases](https://github.com/RohitSingh-04/SSH-Manager/releases)
+[GitHub Repository](https://github.com/RohitSingh-04/SSH-Manager) â€¢ [Report an Issue](https://github.com/RohitSingh-04/SSH-Manager/issues) â€¢ [Releases](https://github.com/RohitSingh-04/SSH-Manager/releases)

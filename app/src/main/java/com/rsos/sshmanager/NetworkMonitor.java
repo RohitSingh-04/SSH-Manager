@@ -50,17 +50,17 @@ public class NetworkMonitor {
 
         networkCallback = new ConnectivityManager.NetworkCallback() {
             @Override
-            public void onLinkPropertiesChanged(Network network, LinkProperties linkProperties) {
+            public void onLinkPropertiesChanged(@androidx.annotation.NonNull Network network, @androidx.annotation.NonNull LinkProperties linkProperties) {
                 handleNetworkEvent("onLinkPropertiesChanged");
             }
 
             @Override
-            public void onAvailable(Network network) {
+            public void onAvailable(@androidx.annotation.NonNull Network network) {
                 handleNetworkEvent("onAvailable");
             }
 
             @Override
-            public void onLost(Network network) {
+            public void onLost(@androidx.annotation.NonNull Network network) {
                 handleNetworkEvent("onLost");
             }
         };
