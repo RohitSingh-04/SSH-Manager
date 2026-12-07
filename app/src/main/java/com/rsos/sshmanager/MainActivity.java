@@ -29,6 +29,7 @@ import androidx.core.view.WindowInsetsCompat;
 
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.textfield.TextInputEditText;
 
 import java.util.ArrayList;
@@ -54,6 +55,8 @@ public class MainActivity extends AppCompatActivity {
     private MaterialButton btnStartSSH;
     private MaterialButton btnStopSSH;
     private MaterialButton btnUninstallSSH;
+
+    private MaterialSwitch switchRebootProtection;
 
     private Spinner spinnerIPAddress;
     private TextView tvPort;
@@ -145,6 +148,7 @@ public class MainActivity extends AppCompatActivity {
         btnRecheckTermux = findViewById(R.id.btnRecheckTermux);
         btnLaunchTermux = findViewById(R.id.btnLaunchTermux);
         tvTermuxWarningText = findViewById(R.id.tvTermuxWarningText);
+        switchRebootProtection = findViewById(R.id.switchRebootProtection);
     }
 
     @Override
@@ -193,6 +197,13 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onNothingSelected(AdapterView<?> parent) {
             }
+        });
+
+        switchRebootProtection.setChecked(PreferencesManager.isRebootProtectionEnabled(this));
+        switchRebootProtection.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            PreferencesManager.setRebootProtectionEnabled(MainActivity.this, isChecked);
+            appendLog("[PREF] Reboot Protection set to: " + (isChecked ? "ENABLED" : "DISABLED"));
+            Toast.makeText(MainActivity.this, "Reboot Protection " + (isChecked ? "Enabled" : "Disabled"), Toast.LENGTH_SHORT).show();
         });
     }
 
@@ -280,6 +291,7 @@ public class MainActivity extends AppCompatActivity {
 
             TermuxManager.SSHStatus sshStatus = TermuxManager.getSSHStatus(termuxInfo.uid);
             currentSSHStatus = sshStatus;
+            PreferencesManager.setWasSSHRunning(MainActivity.this, sshStatus.isRunning);
 
             List<TermuxManager.NetworkAddress> ips = TermuxManager.getNetworkIPs();
             String hostname = TermuxManager.getHostname();
@@ -349,6 +361,14 @@ public class MainActivity extends AppCompatActivity {
             cardAuthentication.setVisibility(View.VISIBLE);
         }
 
+        switchRebootProtection.setOnCheckedChangeListener(null);
+        switchRebootProtection.setChecked(PreferencesManager.isRebootProtectionEnabled(this));
+        switchRebootProtection.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            PreferencesManager.setRebootProtectionEnabled(MainActivity.this, isChecked);
+            appendLog("[PREF] Reboot Protection set to: " + (isChecked ? "ENABLED" : "DISABLED"));
+            Toast.makeText(MainActivity.this, "Reboot Protection " + (isChecked ? "Enabled" : "Disabled"), Toast.LENGTH_SHORT).show();
+        });
+
         ArrayAdapter<TermuxManager.NetworkAddress> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, ips);
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         spinnerIPAddress.setAdapter(adapter);
@@ -397,6 +417,9 @@ public class MainActivity extends AppCompatActivity {
         executor.execute(() -> {
             appendLog("[ACTION] Starting sshd daemon...");
             boolean success = TermuxManager.startSSH(currentTermuxInfo.uid, logListener);
+            if (success) {
+                PreferencesManager.setWasSSHRunning(MainActivity.this, true);
+            }
 
             runOnUiThread(() -> {
                 hideLoading();
@@ -413,6 +436,9 @@ public class MainActivity extends AppCompatActivity {
         executor.execute(() -> {
             appendLog("[ACTION] Stopping sshd daemon...");
             boolean success = TermuxManager.stopSSH(currentTermuxInfo.uid, logListener);
+            if (success) {
+                PreferencesManager.setWasSSHRunning(MainActivity.this, false);
+            }
 
             runOnUiThread(() -> {
                 hideLoading();
@@ -438,6 +464,9 @@ public class MainActivity extends AppCompatActivity {
         executor.execute(() -> {
             appendLog("[ACTION] Uninstalling OpenSSH package...");
             boolean success = TermuxManager.uninstallSSH(currentTermuxInfo.uid, logListener);
+            if (success) {
+                PreferencesManager.setWasSSHRunning(MainActivity.this, false);
+            }
 
             runOnUiThread(() -> {
                 hideLoading();
