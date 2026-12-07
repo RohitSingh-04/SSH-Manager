@@ -22,6 +22,20 @@ Built with Java and Android SDK, SSH Manager bridges Android's root environment 
 - **Service Monitoring** - Check SSH daemon status and manage its lifecycle.
 - **Material Design UI** - Manage SSH services through a straightforward Android interface.
 
+## Screenshots
+
+| SSH Not Installed | Installing SSH |
+|---|---|
+| <img src="docs/screenshots/not_installed.png" alt="SSH not installed" width="300"> | <img src="docs/screenshots/installing_ssh.png" alt="Installing SSH" width="300"> |
+
+| SSH Installed | Reboot and IP Persistence |
+|---|---|
+| <img src="docs/screenshots/installed_ssh.png" alt="SSH installed" width="300"> | <img src="docs/screenshots/reboot_and_ip_persist.png" alt="Reboot and IP persistence settings" width="300"> |
+
+| Execution Logs |
+|---|
+| <img src="docs/screenshots/logs.png" alt="Execution logs" width="300"> |
+
 ## Requirements
 
 | Requirement | Details |
